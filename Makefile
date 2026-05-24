@@ -32,6 +32,7 @@ SHARD_SRC := $(SRC)/shard.cpp $(SRC)/wal.cpp
 COORD_SRC := $(SRC)/coord.cpp $(SRC)/wal.cpp
 CLI_SRC   := $(SRC)/cli.cpp
 TEST_SRC  := $(TST)/ring_test.cpp
+BENCH_SRC := $(TST)/benchmark.cpp
 
 # Header-only files (not compiled directly, but tracked as dependencies)
 HEADERS := $(SRC)/ring.hpp \
@@ -46,8 +47,9 @@ SHARD_BIN := $(BIN)/shardkv
 COORD_BIN := $(BIN)/shardkv-coord
 CLI_BIN   := $(BIN)/shardkv-cli
 TEST_BIN  := $(BIN)/ring_test
+BENCH_BIN := $(BIN)/benchmark
 
-ALL_BINS  := $(SHARD_BIN) $(COORD_BIN) $(CLI_BIN) $(TEST_BIN)
+ALL_BINS  := $(SHARD_BIN) $(COORD_BIN) $(CLI_BIN) $(TEST_BIN) $(BENCH_BIN)
 
 # --------------------------------------------------------------------------
 # Phony targets
@@ -84,6 +86,9 @@ $(CLI_BIN): $(CLI_SRC) $(HEADERS) | dirs
 
 $(TEST_BIN): $(TEST_SRC) $(SRC)/ring.hpp | dirs
 	$(CXX) $(CXXFLAGS) -o $@ $(TEST_SRC) $(LDFLAGS)
+
+$(BENCH_BIN): $(BENCH_SRC) $(SRC)/ring.hpp | dirs
+	$(CXX) $(CXXFLAGS) -o $@ $(BENCH_SRC) $(LDFLAGS)
 
 # --------------------------------------------------------------------------
 # Test target — build test binary and run it
