@@ -47,6 +47,20 @@ static std::string exec_cmd(int fd, const std::string &cmd) {
     return resp;
 }
 
+// COMMIT/ABORT/FAIL emit multiple lines; read until final status line.
+static void exec_cmd_multiline(int fd, const std::string &cmd) {
+    send_cmd(fd, cmd);
+    std::string line;
+    while (read_line(fd, line)) {
+        if (line.find("tx_id=") != std::string::npos &&
+            (line.find("committed") != std::string::npos ||
+             line.find("aborted") != std::string::npos))
+            break;
+        if (line.find("ERR ") == 0)
+            break;
+    }
+}
+
 int main() {
     std::cout << "Connecting to coordinator at localhost:6001..." << std::endl;
     int fd = tcp_connect("localhost", 6001);
@@ -101,7 +115,7 @@ int main() {
         exec_cmd(fd, "BEGIN");
         exec_cmd(fd, "PUT " + txn.first + " val");
         exec_cmd(fd, "PUT " + txn.second + " val");
-        exec_cmd(fd, "COMMIT");
+        exec_cmd_multiline(fd, "COMMIT");
     }
     auto end2 = std::chrono::high_resolution_clock::now();
     double time2 = std::chrono::duration<double>(end2 - start2).count();
@@ -132,7 +146,7 @@ int main() {
         exec_cmd(fd, "BEGIN");
         exec_cmd(fd, "PUT " + txn.first + " val");
         exec_cmd(fd, "PUT " + txn.second + " val");
-        exec_cmd(fd, "COMMIT");
+        exec_cmd_multiline(fd, "COMMIT");
     }
     auto end3 = std::chrono::high_resolution_clock::now();
     double time3 = std::chrono::duration<double>(end3 - start3).count();

@@ -54,7 +54,7 @@ run_client() {
     echo -e "$1" | $CLI_BIN localhost $COORD_PORT
 }
 
-echo "Starting Phase 3 Chaos Tests (Scenarios 1-3)..."
+echo "Starting Phase 3 Chaos Tests (Scenarios 1-6)..."
 
 # -----------------------------------------------------------------------------
 echo ""
@@ -225,8 +225,23 @@ start_shard 3 $SHARD3_PORT CHAOS_IGNORE_PREPARE=1
 start_coord
 wait_for_ports
 
-echo "[*] Running multi-key transaction touching 3 shards..."
-OUT=$(run_client "BEGIN\nPUT k1 1\nPUT k2 2\nPUT k3 3\nPUT k4 4\nPUT k5 5\nCOMMIT\nQUIT")
+echo "[*] Finding keys on shards 1, 2, and 3..."
+KA="" KB="" KC=""
+for i in $(seq 0 4999); do
+    k="s5_$i"
+    o=$(run_client "PUT $k 1\nQUIT" | head -1)
+    s=$(echo "$o" | sed -n 's/.*shard \([0-9]*\)).*/\1/p')
+    [ "$s" = "1" ] && [ -z "$KA" ] && KA=$k
+    [ "$s" = "2" ] && [ -z "$KB" ] && KB=$k
+    [ "$s" = "3" ] && [ -z "$KC" ] && KC=$k
+    [ -n "$KA" ] && [ -n "$KB" ] && [ -n "$KC" ] && break
+done
+if [ -z "$KA" ] || [ -z "$KB" ] || [ -z "$KC" ]; then
+    echo "[FAIL] could not find keys on all three shards"
+    exit 1
+fi
+echo "[*] Running 3-shard transaction ($KA, $KB, $KC) with shard 3 ignoring PREPARE..."
+OUT=$(run_client "BEGIN\nPUT ${KA}_t 1\nPUT ${KB}_t 2\nPUT ${KC}_t 3\nCOMMIT\nQUIT")
 echo "$OUT"
 
 if echo "$OUT" | grep -qi "aborted"; then

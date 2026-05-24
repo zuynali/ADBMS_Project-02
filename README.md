@@ -46,6 +46,8 @@ make test         # ring + proto + WAL unit tests
 make txn-test     # Phase 2: 100 two-shard txns, 3-shard, forced abort
 make chaos        # Phase 3: scenarios 1–6 (logs → chaos/logs/)
 make benchmark    # prints usage; run bin/benchmark with cluster up
+make benchmark-run # auto-start cluster + benchmark → chaos/logs/benchmark_latest.log
+make phase3       # chaos + benchmark-run (full Phase 3)
 make clean
 ```
 
@@ -148,13 +150,14 @@ OK (tx_id=1 committed, 2 keys across 2 shards)
 - **Ring:** FNV-1a, 150 vnodes/shard, O(log N) lookup.
 - **2PC:** Coordinator logs decision before sending `COMMIT`/`ABORT` to shards.
 - **WAL:** CRC32 + `fsync` on every append (shard and coordinator).
-- **Coordinator:** Single-threaded — one client connection at a time.
+- **Coordinator:** one thread per client; per-shard locks on shard TCP connections.
 
 ---
 
 ## Submission checklist
 
-- [ ] `make test` && `make txn-test` && `make chaos`
-- [ ] Run `./bin/benchmark` and add numbers to `DESIGN.md`
-- [ ] Export `design.pdf` from `DESIGN.md`
-- [ ] Include `chaos/logs/chaos_latest.log`
+- [ ] `make test` && `make txn-test`
+- [ ] `make phase3` (or `make chaos` && `make benchmark-run`)
+- [ ] Copy benchmark numbers into `DESIGN.md` §8
+- [ ] `pandoc DESIGN.md -o design.pdf`
+- [ ] Zip includes `chaos/logs/chaos_latest.log` and `benchmark_latest.log`

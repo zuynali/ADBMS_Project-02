@@ -60,7 +60,7 @@ ALL_BINS  := $(SHARD_BIN) $(COORD_BIN) $(CLI_BIN) $(TEST_BIN) \
 # Phony targets
 # --------------------------------------------------------------------------
 
-.PHONY: all test test-unit txn-test chaos benchmark clean dirs
+.PHONY: all test test-unit txn-test chaos benchmark benchmark-run phase3 clean dirs
 
 # --------------------------------------------------------------------------
 # Default target — build everything
@@ -84,7 +84,7 @@ $(SHARD_BIN): $(SHARD_SRC) $(HEADERS) | dirs
 	$(CXX) $(CXXFLAGS) -o $@ $(SHARD_SRC) $(LDFLAGS)
 
 $(COORD_BIN): $(COORD_SRC) $(HEADERS) | dirs
-	$(CXX) $(CXXFLAGS) -o $@ $(COORD_SRC) $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -pthread -o $@ $(COORD_SRC) $(LDFLAGS)
 
 $(CLI_BIN): $(CLI_SRC) $(HEADERS) | dirs
 	$(CXX) $(CXXFLAGS) -o $@ $(CLI_SRC) $(LDFLAGS)
@@ -129,6 +129,19 @@ chaos: all
 
 benchmark: all
 	@echo "Start cluster manually, then: ./$(BENCH_BIN)"
+	@echo "Or run automated: make benchmark-run"
+
+benchmark-run: all
+	@chmod +x $(TST)/benchmark_run.sh
+	@mkdir -p chaos/logs
+	@bash $(TST)/benchmark_run.sh
+
+phase3: all
+	@$(MAKE) chaos
+	@$(MAKE) benchmark-run
+	@echo ""
+	@echo "Phase 3 complete. Logs: chaos/logs/chaos_latest.log chaos/logs/benchmark_latest.log"
+	@echo "Export design.pdf from DESIGN.md before submitting."
 
 # --------------------------------------------------------------------------
 # Clean
