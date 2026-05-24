@@ -1,6 +1,6 @@
 #include "proto.hpp"
 #include "wal.hpp"
-
+#include <iostream>
 #include <arpa/inet.h>
 #include <csignal>
 #include <cstdio>
