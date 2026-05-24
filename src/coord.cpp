@@ -110,6 +110,12 @@ static int tcp_connect(const std::string &host, int port) {
         close(fd); freeaddrinfo(res); return -1;
     }
     freeaddrinfo(res);
+    
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+    
     return fd;
 }
 
@@ -356,11 +362,21 @@ static void txn_commit(int cfd, uint32_t tx_id) {
     printf("[coord] 2PC tx %u: votes collected, decision = %s\n",
            tx_id, all_yes ? "COMMIT" : "ABORT");
 
+    if (all_yes && getenv("CHAOS_CRASH_BEFORE_DECISION")) {
+        printf("[coord] CHAOS_CRASH_BEFORE_DECISION set — exiting before WAL for tx %u\n", tx_id);
+        exit(1);
+    }
+
     // ── Phase 2: Write decision to coordinator WAL BEFORE sending ────────
     // This is the critical safety guarantee of 2PC.
     if (g_coord_wal.is_open()) {
         if (all_yes) g_coord_wal.append_coord_commit_decision(tx_id, txn.shards);
         else         g_coord_wal.append_coord_abort_decision(tx_id, txn.shards);
+    }
+
+    if (all_yes && getenv("CHAOS_CRASH_AFTER_DECISION")) {
+        printf("[coord] CHAOS_CRASH_AFTER_DECISION set — exiting after WAL for tx %u\n", tx_id);
+        exit(1);
     }
 
     // ── Phase 3: Send decision to all shards ─────────────────────────────

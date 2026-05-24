@@ -181,6 +181,21 @@ static void handle_prepare(int fd, const MsgHeader &hdr,
         return;
     }
 
+    if (getenv("CHAOS_IGNORE_PREPARE")) {
+        printf("[shard %d] CHAOS_IGNORE_PREPARE set — dropping PREPARE for tx %u\n", g_shard_id, tx_id);
+        return;
+    }
+
+    if (getenv("CHAOS_CRASH_ON_PREPARE")) {
+        printf("[shard %d] CHAOS_CRASH_ON_PREPARE set — exiting immediately for tx %u\n", g_shard_id, tx_id);
+        exit(1);
+    }
+
+    if (getenv("CHAOS_SLOW_PREPARE")) {
+        printf("[shard %d] CHAOS_SLOW_PREPARE set — sleeping 2s for tx %u\n", g_shard_id, tx_id);
+        sleep(2);
+    }
+
     // Write a PREPARE record to WAL — this is the "promise"
     g_wal.append_txn_prepare(tx_id, it->second);
 
@@ -190,6 +205,11 @@ static void handle_prepare(int fd, const MsgHeader &hdr,
     // Vote YES
     std::vector<uint8_t> resp = { 1 };  // 1 = YES
     send_msg(fd, PREPARE_RESP, tx_id, resp);
+
+    if (getenv("CHAOS_CRASH_AFTER_PREPARE")) {
+        printf("[shard %d] CHAOS_CRASH_AFTER_PREPARE set — exiting after voting YES for tx %u\n", g_shard_id, tx_id);
+        exit(1);
+    }
 }
 
 // ── COMMIT_TXN ───────────────────────────────────────────────────────────────
