@@ -1,0 +1,50 @@
+services:
+  shard1:
+    build: .
+    command: ["./bin/shardkv", "--shard", "1", "--port", "7001", "--data", "/data"]
+    volumes:
+      - shard1_data:/data
+    networks: [shardnet]
+
+  shard2:
+    build: .
+    command: ["./bin/shardkv", "--shard", "2", "--port", "7002", "--data", "/data"]
+    volumes:
+      - shard2_data:/data
+    networks: [shardnet]
+
+  shard3:
+    build: .
+    command: ["./bin/shardkv", "--shard", "3", "--port", "7003", "--data", "/data"]
+    volumes:
+      - shard3_data:/data
+    networks: [shardnet]
+
+  coordinator:
+    build: .
+    command:
+      - ./bin/shardkv-coord
+      - --port
+      - "6001"
+      - --shards
+      - 1@shard1:7001,2@shard2:7002,3@shard3:7003
+      - --data
+      - /coord_data
+    volumes:
+      - coord_data:/coord_data
+    ports:
+      - "6001:6001"
+    depends_on:
+      - shard1
+      - shard2
+      - shard3
+    networks: [shardnet]
+
+volumes:
+  shard1_data:
+  shard2_data:
+  shard3_data:
+  coord_data:
+
+networks:
+  shardnet:

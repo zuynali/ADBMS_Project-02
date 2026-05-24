@@ -31,8 +31,10 @@ SHARD_SRC := $(SRC)/shard.cpp $(SRC)/wal.cpp
 
 COORD_SRC := $(SRC)/coord.cpp $(SRC)/wal.cpp
 CLI_SRC   := $(SRC)/cli.cpp
-TEST_SRC  := $(TST)/ring_test.cpp
-BENCH_SRC := $(TST)/benchmark.cpp
+TEST_SRC       := $(TST)/ring_test.cpp
+PROTO_TEST_SRC := $(TST)/proto_test.cpp
+WAL_TEST_SRC   := $(TST)/wal_replay_test.cpp
+BENCH_SRC      := $(TST)/benchmark.cpp
 
 # Header-only files (not compiled directly, but tracked as dependencies)
 HEADERS := $(SRC)/ring.hpp \
@@ -46,16 +48,19 @@ HEADERS := $(SRC)/ring.hpp \
 SHARD_BIN := $(BIN)/shardkv
 COORD_BIN := $(BIN)/shardkv-coord
 CLI_BIN   := $(BIN)/shardkv-cli
-TEST_BIN  := $(BIN)/ring_test
-BENCH_BIN := $(BIN)/benchmark
+TEST_BIN       := $(BIN)/ring_test
+PROTO_TEST_BIN := $(BIN)/proto_test
+WAL_TEST_BIN   := $(BIN)/wal_replay_test
+BENCH_BIN      := $(BIN)/benchmark
 
-ALL_BINS  := $(SHARD_BIN) $(COORD_BIN) $(CLI_BIN) $(TEST_BIN) $(BENCH_BIN)
+ALL_BINS  := $(SHARD_BIN) $(COORD_BIN) $(CLI_BIN) $(TEST_BIN) \
+             $(PROTO_TEST_BIN) $(WAL_TEST_BIN) $(BENCH_BIN)
 
 # --------------------------------------------------------------------------
 # Phony targets
 # --------------------------------------------------------------------------
 
-.PHONY: all test clean dirs
+.PHONY: all test test-unit txn-test chaos benchmark clean dirs
 
 # --------------------------------------------------------------------------
 # Default target — build everything
@@ -87,6 +92,12 @@ $(CLI_BIN): $(CLI_SRC) $(HEADERS) | dirs
 $(TEST_BIN): $(TEST_SRC) $(SRC)/ring.hpp | dirs
 	$(CXX) $(CXXFLAGS) -o $@ $(TEST_SRC) $(LDFLAGS)
 
+$(PROTO_TEST_BIN): $(PROTO_TEST_SRC) $(HEADERS) | dirs
+	$(CXX) $(CXXFLAGS) -o $@ $(PROTO_TEST_SRC) $(LDFLAGS)
+
+$(WAL_TEST_BIN): $(WAL_TEST_SRC) $(SRC)/wal.cpp $(SRC)/wal.hpp | dirs
+	$(CXX) $(CXXFLAGS) -o $@ $(WAL_TEST_SRC) $(SRC)/wal.cpp $(LDFLAGS)
+
 $(BENCH_BIN): $(BENCH_SRC) $(SRC)/ring.hpp | dirs
 	$(CXX) $(CXXFLAGS) -o $@ $(BENCH_SRC) $(LDFLAGS)
 
@@ -94,14 +105,30 @@ $(BENCH_BIN): $(BENCH_SRC) $(SRC)/ring.hpp | dirs
 # Test target — build test binary and run it
 # --------------------------------------------------------------------------
 
-test: $(TEST_BIN)
+test: test-unit
+
+test-unit: $(TEST_BIN) $(PROTO_TEST_BIN) $(WAL_TEST_BIN)
 	@echo ""
-	@echo "Running ring unit tests..."
+	@echo "Running unit tests..."
 	@echo ""
-	@./$(TEST_BIN); \
-	EXIT=$$?; \
+	@./$(TEST_BIN); R=$$?; \
+	./$(PROTO_TEST_BIN); P=$$?; \
+	./$(WAL_TEST_BIN); W=$$?; \
 	echo ""; \
-	exit $$EXIT
+	exit $$((R|P|W))
+
+txn-test: all
+	@chmod +x $(TST)/txn_test.sh
+	@bash $(TST)/txn_test.sh
+
+chaos: all
+	@chmod +x chaos/chaos_test.sh
+	@mkdir -p chaos/logs
+	@bash chaos/chaos_test.sh 2>&1 | tee chaos/logs/chaos_latest.log; \
+	EXIT=$${PIPESTATUS[0]}; exit $$EXIT
+
+benchmark: all
+	@echo "Start cluster manually, then: ./$(BENCH_BIN)"
 
 # --------------------------------------------------------------------------
 # Clean

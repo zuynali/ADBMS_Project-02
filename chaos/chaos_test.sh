@@ -74,7 +74,7 @@ echo "[*] Running multi-key transaction (should fail)..."
 OUT=$(run_client "BEGIN\nPUT a 100\nPUT b 200\nCOMMIT\nQUIT")
 echo "$OUT"
 
-if echo "$OUT" | grep -q "ABORTED"; then
+if echo "$OUT" | grep -qi "aborted"; then
     echo "[PASS] Coordinator aborted the transaction."
 else
     echo "[FAIL] Coordinator did not abort!"
@@ -229,7 +229,7 @@ echo "[*] Running multi-key transaction touching 3 shards..."
 OUT=$(run_client "BEGIN\nPUT k1 1\nPUT k2 2\nPUT k3 3\nPUT k4 4\nPUT k5 5\nCOMMIT\nQUIT")
 echo "$OUT"
 
-if echo "$OUT" | grep -q "ABORTED"; then
+if echo "$OUT" | grep -qi "aborted"; then
     echo "[PASS] Coordinator timed out and aborted the transaction."
 else
     echo "[FAIL] Coordinator did not abort on timeout!"

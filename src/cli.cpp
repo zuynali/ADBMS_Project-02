@@ -25,12 +25,7 @@
 // One command per line.  The coordinator closes the connection on QUIT.
 //
 // Supported commands (coordinator handles them, not the CLI):
-//   PUT <key> <value>
-//   GET <key>
-//   DELETE <key>
-//   \keys
-//   \stats
-//   QUIT
+//   PUT GET DELETE BEGIN COMMIT ABORT FAIL \keys \stats QUIT
 // =============================================================================
 
 static void usage(const char *prog) {

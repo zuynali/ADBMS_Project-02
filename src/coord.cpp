@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <vector>
 #include <fcntl.h>
+#include <unordered_map>
 
 // =============================================================================
 // coord.cpp  —  Coordinator process (Phase 1 + Phase 2: Two-Phase Commit)
@@ -61,6 +62,43 @@ static long g_puts = 0, g_gets = 0, g_dels = 0;
 static std::unordered_map<uint32_t, TxnState> g_txns;
 static uint32_t g_next_tx_id = 1;
 static WAL g_coord_wal;   // coordinator's own WAL for decisions
+static long g_committed_txns = 0;
+static long g_aborted_txns = 0;
+
+static constexpr int PREPARE_TIMEOUT_SEC = 5;
+
+static std::string shard_list_str(const std::set<int> &shards) {
+    std::string s = "[";
+    bool first = true;
+    for (int sid : shards) {
+        if (!first) s += ", ";
+        s += std::to_string(sid);
+        first = false;
+    }
+    s += "]";
+    return s;
+}
+
+// Receive PREPARE_RESP with timeout; returns true if vote is YES.
+static bool recv_prepare_vote(int fd, int shard_id, int cfd) {
+    struct timeval tv;
+    tv.tv_sec = PREPARE_TIMEOUT_SEC;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
+
+    MsgHeader r{};
+    std::vector<uint8_t> rb;
+    bool ok = false;
+    try {
+        ok = recv_msg(fd, r, rb) && !rb.empty() && rb[0] == 1;
+    } catch (...) {
+        ok = false;
+    }
+
+    client_send(cfd, "PREPARE: shard " + std::to_string(shard_id) + " -> "
+               + (ok ? "YES" : "NO") + "\n");
+    return ok;
+}
 
 // =============================================================================
 // Argument parsing
@@ -112,9 +150,9 @@ static int tcp_connect(const std::string &host, int port) {
     freeaddrinfo(res);
     
     struct timeval tv;
-    tv.tv_sec = 2;
+    tv.tv_sec = PREPARE_TIMEOUT_SEC;
     tv.tv_usec = 0;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
     
     return fd;
 }
@@ -211,6 +249,9 @@ static void cmd_stats(int cfd) {
     client_send(cfd, "puts:            " + std::to_string(g_puts) + "\n");
     client_send(cfd, "gets:            " + std::to_string(g_gets) + "\n");
     client_send(cfd, "deletes:         " + std::to_string(g_dels) + "\n");
+    client_send(cfd, "active txns:     " + std::to_string(g_txns.size()) + "\n");
+    client_send(cfd, "committed txns:  " + std::to_string(g_committed_txns) + "\n");
+    client_send(cfd, "aborted txns:    " + std::to_string(g_aborted_txns) + "\n");
     for (auto &sc : g_shards) {
         std::string line = "shard " + std::to_string(sc.id) + ":  "
                          + sc.host + ":" + std::to_string(sc.port)
@@ -264,7 +305,7 @@ static void txn_stage_put(int cfd, uint32_t tx_id,
 
     txn.ops.push_back({1, key, val, shard_id});
     txn.shards.insert(shard_id);
-    client_send(cfd, "OK staged PUT " + key + " on shard " + std::to_string(shard_id) + "\n");
+    client_send(cfd, "staged on shard " + std::to_string(shard_id) + "\n");
 }
 
 // ── STAGE a DELETE inside a transaction ──────────────────────────────────────
@@ -297,7 +338,7 @@ static void txn_stage_del(int cfd, uint32_t tx_id, const std::string &key) {
 
     txn.ops.push_back({2, key, "", shard_id});
     txn.shards.insert(shard_id);
-    client_send(cfd, "OK staged DEL " + key + " on shard " + std::to_string(shard_id) + "\n");
+    client_send(cfd, "staged on shard " + std::to_string(shard_id) + "\n");
 }
 
 // ── COMMIT: run the full 2PC protocol ────────────────────────────────────────
@@ -335,11 +376,14 @@ static void txn_commit(int cfd, uint32_t tx_id) {
             else g_key_shard.erase(op.key);
         }
         g_txns.erase(it);
-        client_send(cfd, "OK (tx " + std::to_string(tx_id) + " committed, single-shard)\n");
+        g_committed_txns++;
+        client_send(cfd, "OK (tx_id=" + std::to_string(tx_id)
+                   + " committed, " + std::to_string(txn.ops.size())
+                   + " keys, single-shard)\n");
         return;
     }
 
-    // ── Full 2PC: Phase 1 — send PREPARE to all involved shards ──────────
+    client_send(cfd, "PREPARE: sent to shards " + shard_list_str(txn.shards) + "\n");
     printf("[coord] 2PC tx %u: sending PREPARE to %zu shards\n",
            tx_id, txn.shards.size());
 
@@ -349,18 +393,15 @@ static void txn_commit(int cfd, uint32_t tx_id) {
         if (!sc || sc->fd < 0) { all_yes = false; continue; }
         send_msg(sc->fd, PREPARE, tx_id, empty_body);
     }
-    // Collect votes
     for (int sid : txn.shards) {
         ShardConn *sc = find_shard(sid);
         if (!sc || sc->fd < 0) { all_yes = false; continue; }
-        MsgHeader r{}; std::vector<uint8_t> rb;
-        if (!recv_msg(sc->fd, r, rb) || rb.empty() || rb[0] != 1) {
+        if (!recv_prepare_vote(sc->fd, sid, cfd))
             all_yes = false;
-        }
     }
 
-    printf("[coord] 2PC tx %u: votes collected, decision = %s\n",
-           tx_id, all_yes ? "COMMIT" : "ABORT");
+    client_send(cfd, std::string("DECISION: ") + (all_yes ? "COMMIT" : "ABORT") + "\n");
+    printf("[coord] 2PC tx %u: decision = %s\n", tx_id, all_yes ? "COMMIT" : "ABORT");
 
     if (all_yes && getenv("CHAOS_CRASH_BEFORE_DECISION")) {
         printf("[coord] CHAOS_CRASH_BEFORE_DECISION set — exiting before WAL for tx %u\n", tx_id);
@@ -379,24 +420,26 @@ static void txn_commit(int cfd, uint32_t tx_id) {
         exit(1);
     }
 
-    // ── Phase 3: Send decision to all shards ─────────────────────────────
     MsgType decision = all_yes ? COMMIT_TXN : ABORT_TXN;
+    client_send(cfd, std::string(all_yes ? "COMMIT" : "ABORT") + ": sent to shards "
+               + shard_list_str(txn.shards) + "\n");
+
     for (int sid : txn.shards) {
         ShardConn *sc = find_shard(sid);
         if (!sc || sc->fd < 0) continue;
         send_msg(sc->fd, decision, tx_id, empty_body);
     }
-    // Collect ACKs
     for (int sid : txn.shards) {
         ShardConn *sc = find_shard(sid);
         if (!sc || sc->fd < 0) continue;
         MsgHeader r{}; std::vector<uint8_t> rb;
         recv_msg(sc->fd, r, rb);
+        client_send(cfd, std::string(all_yes ? "COMMIT" : "ABORT") + ": shard "
+                   + std::to_string(sid) + " -> ACK\n");
     }
 
     if (g_coord_wal.is_open()) g_coord_wal.append_coord_done(tx_id);
 
-    // Update key tracking on commit
     if (all_yes) {
         for (auto &op : txn.ops) {
             if (op.op_type == 1) g_key_shard[op.key] = op.shard_id;
@@ -406,24 +449,35 @@ static void txn_commit(int cfd, uint32_t tx_id) {
 
     g_txns.erase(it);
 
-    if (all_yes)
-        client_send(cfd, "OK (tx " + std::to_string(tx_id) + " committed)\n");
-    else
-        client_send(cfd, "ABORTED (tx " + std::to_string(tx_id) + ")\n");
+    if (all_yes) {
+        g_committed_txns++;
+        client_send(cfd, "OK (tx_id=" + std::to_string(tx_id) + " committed, "
+                   + std::to_string(txn.ops.size()) + " keys across "
+                   + std::to_string(txn.shards.size()) + " shards)\n");
+    } else {
+        g_aborted_txns++;
+        client_send(cfd, "(tx_id=" + std::to_string(tx_id) + " aborted, no keys modified)\n");
+    }
 }
 
 // ── ABORT: discard all staged ops ────────────────────────────────────────────
 
-static void txn_abort(int cfd, uint32_t tx_id) {
+static void txn_abort(int cfd, uint32_t tx_id, bool from_fail_cmd = false) {
     auto it = g_txns.find(tx_id);
     if (it == g_txns.end()) {
         client_send(cfd, "ERR no active transaction\n"); return;
     }
     TxnState &txn = it->second;
 
+    if (from_fail_cmd)
+        client_send(cfd, "aborting tx_id=" + std::to_string(tx_id) + "...\n");
+
     if (g_coord_wal.is_open()) g_coord_wal.append_coord_abort_decision(tx_id, txn.shards);
 
     std::vector<uint8_t> empty_body;
+    if (!txn.shards.empty())
+        client_send(cfd, "ABORT: sent to shards " + shard_list_str(txn.shards) + "\n");
+
     for (int sid : txn.shards) {
         ShardConn *sc = find_shard(sid);
         if (!sc || sc->fd < 0) continue;
@@ -434,12 +488,14 @@ static void txn_abort(int cfd, uint32_t tx_id) {
         if (!sc || sc->fd < 0) continue;
         MsgHeader r{}; std::vector<uint8_t> rb;
         recv_msg(sc->fd, r, rb);
+        client_send(cfd, "ABORT: shard " + std::to_string(sid) + " -> ACK\n");
     }
 
     if (g_coord_wal.is_open()) g_coord_wal.append_coord_done(tx_id);
 
     g_txns.erase(it);
-    client_send(cfd, "OK (tx " + std::to_string(tx_id) + " aborted)\n");
+    g_aborted_txns++;
+    client_send(cfd, "(tx_id=" + std::to_string(tx_id) + " aborted, no keys modified)\n");
 }
 
 // =============================================================================
@@ -506,7 +562,16 @@ static void handle_client(int client_fd) {
                 if (g_coord_wal.is_open()) g_coord_wal.append_coord_begin(active_tx_id);
                 printf("[coord] BEGIN tx %u\n", active_tx_id);
                 client_send(client_fd,
-                    "OK txn started (tx_id=" + std::to_string(active_tx_id) + ")\n");
+                    "txn started (tx_id=" + std::to_string(active_tx_id) + ")\n");
+            }
+
+        } else if (cmd == "FAIL") {
+            if (active_tx_id == 0) {
+                client_send(client_fd, "ERR no active transaction\n");
+            } else {
+                uint32_t tx = active_tx_id;
+                active_tx_id = 0;
+                txn_abort(client_fd, tx, true);
             }
 
         } else if (cmd == "COMMIT") {
@@ -543,7 +608,7 @@ static void handle_client(int client_fd) {
         } else {
             client_send(client_fd,
                 "ERR unknown command '" + cmd + "'\n"
-                "    commands: PUT GET DELETE BEGIN COMMIT ABORT \\keys \\stats QUIT\n");
+                "    commands: PUT GET DELETE BEGIN COMMIT ABORT FAIL \\keys \\stats QUIT\n");
         }
     }
 
