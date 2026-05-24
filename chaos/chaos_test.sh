@@ -182,7 +182,93 @@ else
     exit 1
 fi
 
+# -----------------------------------------------------------------------------
 echo ""
 echo "======================================================"
-echo "All Scenario 1-3 tests passed!"
+echo "Scenario 4: Coordinator crash after writing COMMIT decision"
+echo "======================================================"
+cleanup
+
+start_shard 1 $SHARD1_PORT
+start_shard 2 $SHARD2_PORT
+start_shard 3 $SHARD3_PORT
+start_coord CHAOS_CRASH_AFTER_DECISION=1
+wait_for_ports
+
+echo "[*] Running multi-key transaction (should cause coord crash)..."
+run_client "BEGIN\nPUT a 100\nPUT b 200\nCOMMIT\nQUIT" || true
+
+echo "[*] Restarting coordinator to trigger recovery (resending COMMIT)..."
+start_coord
+wait_for_ports
+
+echo "[*] Verifying transaction completed correctly..."
+OUT=$(run_client "GET a\nGET b\nQUIT")
+echo "$OUT"
+if echo "$OUT" | grep -q "100" && echo "$OUT" | grep -q "200"; then
+    echo "[PASS] Transaction fully applied after recovery."
+else
+    echo "[FAIL] Transaction effects missing!"
+    exit 1
+fi
+
+# -----------------------------------------------------------------------------
+echo ""
+echo "======================================================"
+echo "Scenario 5: Network partition between coordinator and one shard"
+echo "======================================================"
+cleanup
+
+start_shard 1 $SHARD1_PORT
+start_shard 2 $SHARD2_PORT
+start_shard 3 $SHARD3_PORT CHAOS_IGNORE_PREPARE=1
+start_coord
+wait_for_ports
+
+echo "[*] Running multi-key transaction touching 3 shards..."
+OUT=$(run_client "BEGIN\nPUT k1 1\nPUT k2 2\nPUT k3 3\nPUT k4 4\nPUT k5 5\nCOMMIT\nQUIT")
+echo "$OUT"
+
+if echo "$OUT" | grep -q "ABORTED"; then
+    echo "[PASS] Coordinator timed out and aborted the transaction."
+else
+    echo "[FAIL] Coordinator did not abort on timeout!"
+    exit 1
+fi
+
+# -----------------------------------------------------------------------------
+echo ""
+echo "======================================================"
+echo "Scenario 6: Concurrent single-key writes during 2PC"
+echo "======================================================"
+cleanup
+
+start_shard 1 $SHARD1_PORT
+start_shard 2 $SHARD2_PORT CHAOS_SLOW_PREPARE=1
+start_shard 3 $SHARD3_PORT
+start_coord
+wait_for_ports
+
+echo "[*] Starting slow 2PC transaction in the background..."
+run_client "BEGIN\nPUT a 100\nPUT b 200\nCOMMIT\nQUIT" > /dev/null &
+PID_SLOW=$!
+
+# Give it time to reach PREPARE and start sleeping
+sleep 0.5
+
+echo "[*] Sending concurrent single-key write to shard 2 (unrelated key)..."
+OUT=$(run_client "PUT c 300\nGET c\nQUIT")
+echo "$OUT"
+if echo "$OUT" | grep -q "300"; then
+    echo "[PASS] Concurrent single-key write succeeded immediately."
+else
+    echo "[FAIL] Concurrent single-key write blocked or failed!"
+    exit 1
+fi
+
+wait $PID_SLOW || true
+
+echo ""
+echo "======================================================"
+echo "All Scenario 1-6 tests passed!"
 echo "======================================================"
