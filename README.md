@@ -1,7 +1,7 @@
 # Sharded KV Store with Two-Phase Commit
 
 **Advanced Database Management — CS 4th Semester | Project 02**  
-Language: C++17
+Language: C++17 and C++15
 
 ---
 
@@ -14,6 +14,7 @@ A distributed key-value store partitioned across three shard servers, with a coo
 ## Project Structure
 
 ```
+It may slightly vary
 .
 ├── src/
 │   ├── ring.hpp       # Consistent hash ring (header-only)
